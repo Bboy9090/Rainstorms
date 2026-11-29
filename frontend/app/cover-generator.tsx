@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -79,15 +79,17 @@ export default function CoverGeneratorScreen() {
   );
   const [isSavingMeta, setIsSavingMeta] = useState(false);
 
-  // Keep local state in sync when project updates
-  useEffect(() => {
-    if (currentProject?.cover) {
-      setCoverData(currentProject.cover);
-      setSelectedStyle(currentProject.cover.cover_style ?? "sketch_cartoony");
-      setAuthorName(currentProject.cover.author_name ?? "");
-      setTagline(currentProject.cover.tagline ?? "");
-    }
-  }, [currentProject?.cover]);
+  // Keep local state in sync when project updates.
+  // Adjusted during render (not in an effect) per
+  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
+  const [prevCover, setPrevCover] = useState(currentProject?.cover);
+  if (currentProject?.cover && currentProject.cover !== prevCover) {
+    setPrevCover(currentProject.cover);
+    setCoverData(currentProject.cover);
+    setSelectedStyle(currentProject.cover.cover_style ?? "sketch_cartoony");
+    setAuthorName(currentProject.cover.author_name ?? "");
+    setTagline(currentProject.cover.tagline ?? "");
+  }
 
   const handleGenerate = useCallback(async () => {
     if (!currentProject) return;

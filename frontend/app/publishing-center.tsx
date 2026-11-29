@@ -239,14 +239,6 @@ export default function PublishingCenterScreen() {
     }
   }, [currentProject, buildAutofill]);
 
-  // Load publishing metadata — wait for auth to be ready before fetching
-  useEffect(() => {
-    if (currentProject && !authLoading && token) {
-      loadMetadata();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProject?.id, authLoading, token]);
-
   const loadMetadata = useCallback(async () => {
     if (!currentProject) return;
     setIsLoadingMeta(true);
@@ -273,9 +265,19 @@ export default function PublishingCenterScreen() {
     }
   }, [currentProject]);
 
+  // Load publishing metadata — wait for auth to be ready before fetching
+  useEffect(() => {
+    if (currentProject && !authLoading && token) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount/project-change
+      loadMetadata();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject?.id, authLoading, token]);
+
   // When metadata finishes loading and the title is still blank, silently autofill
   useEffect(() => {
     if (!isLoadingMeta && !metadata.title) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional follow-up fetch once metadata load settles
       handleAIAutofill();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

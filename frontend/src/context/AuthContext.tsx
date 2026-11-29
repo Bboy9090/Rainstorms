@@ -60,10 +60,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    loadStoredAuth();
-  }, []);
-
   const loadStoredAuth = async () => {
     try {
       const storedToken = await getItem(AUTH_TOKEN_KEY);
@@ -79,6 +75,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-stored-credentials-on-mount fetch
+    loadStoredAuth();
+  }, []);
 
   const login = async (email: string, password: string) => {
     const response = await api.post("/auth/login", { email, password });

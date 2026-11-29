@@ -43,12 +43,6 @@ export default function StoryMemoryScreen() {
   const [editedToneNotes, setEditedToneNotes] = useState("");
   const [editedStyleGuide, setEditedStyleGuide] = useState("");
 
-  useEffect(() => {
-    if (currentProject) {
-      loadMemory();
-    }
-  }, [currentProject?.id]);
-
   const loadMemory = async () => {
     if (!currentProject) return;
     setIsLoadingMemory(true);
@@ -65,6 +59,13 @@ export default function StoryMemoryScreen() {
       setIsLoadingMemory(false);
     }
   };
+
+  useEffect(() => {
+    if (currentProject) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount/project-change
+      loadMemory();
+    }
+  }, [currentProject?.id]);
 
   const handleGenerate = async () => {
     if (!currentProject) return;

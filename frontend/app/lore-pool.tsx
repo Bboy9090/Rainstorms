@@ -151,6 +151,7 @@ export default function LorePoolScreen() {
   }, [selectedFilters, genre, ageBand, storyType]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount/filter-change
     fetchPool();
   }, [fetchPool]);
 

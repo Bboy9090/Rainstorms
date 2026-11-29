@@ -49,10 +49,12 @@ export function Button({
   }));
 
   const handlePressIn = () => {
+    // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue mutation is the documented API, not React state
     scale.value = withSpring(0.96, springConfigs.snappy);
   };
 
   const handlePressOut = () => {
+    // eslint-disable-next-line react-hooks/immutability -- Reanimated SharedValue mutation is the documented API, not React state
     scale.value = withSpring(1, springConfigs.snappy);
   };
 

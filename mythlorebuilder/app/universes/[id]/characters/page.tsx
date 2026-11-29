@@ -144,7 +144,10 @@ export default function CharactersPage() {
     }
   }
 
-  useEffect(() => { load(); }, [universeId]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount
+    load();
+  }, [universeId]);
 
   async function handleSave(data: Partial<LoreCharacter>) {
     setSaving(true);

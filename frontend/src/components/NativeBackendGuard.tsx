@@ -47,6 +47,7 @@ export function NativeBackendGuard({ children }: Props) {
 
   useEffect(() => {
     if (Platform.OS !== "web") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional backend reachability check on mount
       runCheck();
     }
   }, []);

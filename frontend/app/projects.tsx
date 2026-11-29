@@ -58,12 +58,6 @@ export default function ProjectsScreen() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (user) {
-      fetchProjects();
-    }
-  }, [user]);
-
   const fetchProjects = async () => {
     setIsLoadingProjects(true);
     try {
@@ -75,6 +69,13 @@ export default function ProjectsScreen() {
       setIsLoadingProjects(false);
     }
   };
+
+  useEffect(() => {
+    if (user) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount/user-change
+      fetchProjects();
+    }
+  }, [user]);
 
   const handleOpenProject = async (projectId: string) => {
     setIsLoading(true);

@@ -15,12 +15,13 @@ export function SaveIndicator({ status, lastSaved }: SaveIndicatorProps) {
 
   useEffect(() => {
     if (status !== "idle") {
-      setVisible(true);
       Animated.timing(opacity, {
         toValue: 1,
         duration: 200,
         useNativeDriver: true,
       }).start();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronizing visibility with the imperative Animated API
+      setVisible(true);
     } else {
       Animated.timing(opacity, {
         toValue: 0,

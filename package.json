@@ -36,5 +36,10 @@
     "backend/**/*.py": [
       "black"
     ]
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.1"
+    }
   }
 }

@@ -40,7 +40,10 @@ export default function UniversePage() {
     }
   }
 
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fetch-on-mount
+    load();
+  }, [id]);
 
   async function handleSave() {
     setSaving(true);
