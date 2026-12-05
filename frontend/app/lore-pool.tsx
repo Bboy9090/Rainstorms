@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -774,20 +775,25 @@ function PoolEntryCard({
       {/* Flag button */}
       <TouchableOpacity
         style={styles.flagButton}
-        onPress={() =>
-          Alert.alert(
-            "Flag this entry?",
-            "Flag if you believe this content is too similar to a specific private work.",
-            [
-              { text: "Cancel", style: "cancel" },
-              {
-                text: "Flag",
-                style: "destructive",
-                onPress: () => onFlag(entry.id),
-              },
-            ],
-          )
-        }
+        onPress={() => {
+          const title = "Flag this entry?";
+          const message =
+            "Flag if you believe this content is too similar to a specific private work.";
+          // react-native-web's Alert.alert is a no-op, so the report would
+          // silently never be sent on web. Use the browser's confirm there.
+          if (Platform.OS === "web") {
+            if (window.confirm(`${title}\n\n${message}`)) onFlag(entry.id);
+            return;
+          }
+          Alert.alert(title, message, [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Flag",
+              style: "destructive",
+              onPress: () => onFlag(entry.id),
+            },
+          ]);
+        }}
         activeOpacity={0.7}
       >
         <Ionicons name="flag-outline" size={14} color={colors.textMuted} />

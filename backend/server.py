@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header, Request
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
@@ -825,6 +825,67 @@ async def require_auth(authorization: Optional[str] = Header(None)):
     return user
 
 
+# Fields a client may never set through the generic project update endpoint.
+# Ownership, identity and moderation state have dedicated, validated paths.
+PROTECTED_PROJECT_FIELDS = frozenset(
+    {
+        "_id",
+        "id",
+        "user_id",
+        "created_at",
+        "is_demo",
+        "origin_type",
+        "visibility",
+        "flag_suspected_copying",
+        "flag_locked_archetype",
+        "flag_admin_reviewed",
+    }
+)
+
+
+async def _project_ids_for_path(path_params: dict) -> List[str]:
+    """Resolve the project(s) a request path refers to."""
+    project_ids: List[str] = []
+    if path_params.get("project_id"):
+        project_ids.append(path_params["project_id"])
+    if path_params.get("page_id"):
+        page = await db.pages.find_one({"id": path_params["page_id"]})
+        if page and page.get("project_id"):
+            project_ids.append(page["project_id"])
+    if path_params.get("character_id"):
+        character = await db.characters.find_one({"id": path_params["character_id"]})
+        if character and character.get("project_id"):
+            project_ids.append(character["project_id"])
+    return project_ids
+
+
+async def enforce_resource_ownership(
+    request: Request, authorization: Optional[str] = Header(None)
+):
+    """Router-wide object-level authorization for project-scoped routes.
+
+    Any route whose path names a project, page or character is only served
+    to the owner of the underlying project. Projects with no owner (legacy
+    guest records) keep their previous behaviour. Unknown ids fall through so
+    the route returns its own 404. Non-owners get 404, so a project's
+    existence is not revealed.
+    """
+    project_ids = await _project_ids_for_path(request.path_params)
+    if not project_ids:
+        return
+    user = None
+    for project_id in project_ids:
+        project = await db.projects.find_one({"id": project_id})
+        if not project or not project.get("user_id"):
+            continue
+        if user is None:
+            user = await get_current_user(authorization)
+            if not user:
+                raise HTTPException(status_code=401, detail="Authentication required")
+        if user.get("user_id") != project["user_id"]:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+
 # ==================== AI GENERATION HELPERS ====================
 
 
@@ -1472,6 +1533,14 @@ async def update_project(
     project_id: str, updates: dict, user=Depends(get_current_user)
 ):
     """Update a project"""
+    existing = await db.projects.find_one({"id": project_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Project not found")
+    updates = {
+        key: value
+        for key, value in updates.items()
+        if key not in PROTECTED_PROJECT_FIELDS and not str(key).startswith("$")
+    }
     updates["updated_at"] = datetime.utcnow()
     await db.projects.update_one({"id": project_id}, {"$set": updates})
     project = await db.projects.find_one({"id": project_id})
@@ -1481,6 +1550,9 @@ async def update_project(
 @api_router.delete("/projects/{project_id}")
 async def delete_project(project_id: str, user=Depends(require_auth)):
     """Delete a project and its related data"""
+    project = await db.projects.find_one({"id": project_id})
+    if not project or project.get("user_id") != user["user_id"]:
+        raise HTTPException(status_code=404, detail="Project not found")
     await db.projects.delete_one({"id": project_id})
     await db.characters.delete_many({"project_id": project_id})
     await db.pages.delete_many({"project_id": project_id})
@@ -5535,10 +5607,25 @@ async def flag_lore_pool_entry(
     request: LorePoolFlagRequest,
     user=Depends(require_auth),
 ):
-    """Update moderation flags on a Lore Pool entry (admin / self-moderation)."""
+    """Report (raise moderation flags on) a Lore Pool entry.
+
+    Any signed-in reader can report an entry, which withdraws it from the
+    shared pool. Flags only move one way here: clearing a flag or marking an
+    entry as admin-reviewed needs a moderator, and this API has no moderator
+    role, so those requests are refused. Content that was blocked stays blocked.
+    """
     entry = await db.shared_lore_pool.find_one({"id": entry_id})
     if not entry:
         raise HTTPException(status_code=404, detail="Lore Pool entry not found")
+    if (
+        request.flag_suspected_copying is False
+        or request.flag_locked_archetype is False
+        or request.flag_admin_reviewed is not None
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clearing a moderation flag requires moderator review.",
+        )
 
     updates: dict = {"updated_at": datetime.utcnow()}
     if request.flag_suspected_copying is not None:
@@ -6423,7 +6510,7 @@ async def terms_of_service_page():
 
 
 # Include the router in the main app
-app.include_router(api_router)
+app.include_router(api_router, dependencies=[Depends(enforce_resource_ownership)])
 app.include_router(lore_router)
 app.include_router(meta_router)
 
