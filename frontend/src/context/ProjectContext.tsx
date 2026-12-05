@@ -8,6 +8,7 @@ import React, {
   ReactNode,
 } from "react";
 import { api, formatApiError } from "../utils/api";
+import { useAuth } from "./AuthContext";
 import {
   debounce,
   saveStateToStorage,
@@ -248,6 +249,17 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       saveDebounceRef.current();
     }
   }, []);
+
+  // Replay saves queued while offline as soon as the session is restored.
+  // On a cold start the token is attached after the mount-time replay above,
+  // so that first attempt is rejected and would otherwise wait for the timer.
+  const { token } = useAuth();
+  useEffect(() => {
+    if (!token) return;
+    processPendingSaves().then((processedCount) => {
+      if (processedCount > 0) setLastSaved(new Date());
+    });
+  }, [token]);
 
   // Periodic check for pending saves (every 30s)
   useEffect(() => {
