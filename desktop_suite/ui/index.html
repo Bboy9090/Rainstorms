@@ -162,7 +162,7 @@
         <span id="save-status" style="color:var(--ok);">Ready</span>
         <div style="display:flex;gap:8px;">
           <button class="btn danger" id="btn-del" onclick="deleteCurrent()" style="display:none;">Delete Chapter</button>
-          <button class="btn" onclick="saveCurrent()">Save Chapter</button>
+          <button class="btn" id="btn-save" onclick="saveCurrent()">Save Chapter</button>
         </div>
       </div>
     </div>
@@ -230,7 +230,14 @@ function renderIllustration(url){
   currentIllustration = url || '';
   const box = document.getElementById('illus-preview');
   if(currentIllustration){
-    box.innerHTML = `<img src="${currentIllustration}" alt="Chapter illustration">`;
+    if (!/^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/i.test(currentIllustration)) {
+      box.textContent = 'Illustration format unsupported for preview. Original illustration retained.';
+      return;
+    }
+    const image = document.createElement('img');
+    image.alt = 'Chapter illustration';
+    image.src = currentIllustration;
+    box.replaceChildren(image);
   } else {
     box.textContent = 'No chapter illustration attached yet.';
   }
@@ -243,14 +250,43 @@ document.getElementById('illus-file').addEventListener('change', (e) => {
   reader.readAsDataURL(f);
 });
 
+function escapeHtml(txt){
+  return String(txt || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setSaveStatus(msg, isError){
+  const el = document.getElementById('save-status');
+  el.textContent = msg;
+  el.style.color = isError ? 'var(--danger)' : 'var(--ok)';
+}
+
 function renderBinder(){
   document.getElementById('chap-count').textContent = chapters.length;
-  document.getElementById('r-list').innerHTML = chapters.map(c => `
-    <div class="chap-item ${c.id === activeId ? 'active' : ''}" onclick="selectChapter('${c.id}')">
-      <div class="c-title">${c.chapter}</div>
-      <div class="c-meta"><span>${c.book}</span><span>${wordCount(c.prose)}w</span></div>
-    </div>
-  `).join('') || '<div style="font-size:12px;color:var(--muted);padding:8px;">No chapters saved yet. Click + New or write in the editor and click Save Chapter.</div>';
+  const list = document.getElementById('r-list');
+  list.replaceChildren();
+  for (const c of chapters) {
+    const item = document.createElement('div');
+    item.className = 'chap-item' + (c.id === activeId ? ' active' : '');
+    item.addEventListener('click', () => selectChapter(c.id));
+    const title = document.createElement('div');
+    title.className = 'c-title';
+    title.textContent = c.chapter;
+    const meta = document.createElement('div');
+    meta.className = 'c-meta';
+    const book = document.createElement('span');
+    book.textContent = c.book;
+    const count = document.createElement('span');
+    count.textContent = wordCount(c.prose) + 'w';
+    meta.append(book, count);
+    item.append(title, meta);
+    list.append(item);
+  }
+  if (!chapters.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size:12px;color:var(--muted);padding:8px;';
+    empty.textContent = 'No chapters saved yet. Click + New or write in the editor and click Save Chapter.';
+    list.append(empty);
+  }
 
   document.getElementById('r-md').textContent = chapters.length
     ? chapters.map(c => `# ${c.book} — ${c.chapter}\n> Art Direction: ${c.art_prompt || 'None'}\n\n${c.prose}\n`).join('\n---\n\n')
@@ -286,15 +322,31 @@ function newChapterDraft(){
   renderBinder();
 }
 
+let saving = false;
+
+async function readApiJson(url, options){
+  const resp = await fetch(url, options);
+  const data = await resp.json();
+  if(!resp.ok || data.ok === false){
+    throw new Error(data.error || `Request failed (${resp.status})`);
+  }
+  return data;
+}
+
 async function loadChaps(){
-  const d = await (await fetch('/api/chapters')).json();
-  chapters = d.chapters || [];
-  if(d.storage_path) document.getElementById('storage-hint').textContent = 'Persistent DB: ' + d.storage_path;
-  renderBinder();
-  if(chapters.length && !activeId) selectChapter(chapters[0].id);
+  try{
+    const d = await readApiJson('/api/chapters');
+    chapters = d.chapters || [];
+    if(d.storage_path) document.getElementById('storage-hint').textContent = 'Persistent DB: ' + d.storage_path;
+    renderBinder();
+    if(chapters.length && !activeId) selectChapter(chapters[0].id);
+  }catch(err){
+    setSaveStatus('Load failed: ' + err.message + ' — existing records were not reset.', true);
+  }
 }
 
 async function saveCurrent(){
+  if(saving) return;
   const payload = {
     book: document.getElementById('r-book').value.trim() || 'Untitled Book',
     chapter: document.getElementById('r-chap').value.trim() || 'Untitled Chapter',
@@ -305,30 +357,49 @@ async function saveCurrent(){
   };
   const url = activeId ? `/api/chapters/${encodeURIComponent(activeId)}` : '/api/chapters';
   const method = activeId ? 'PUT' : 'POST';
-  const res = await (await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)})).json();
-  if(res.ok){
+  saving = true;
+  const btn = document.getElementById('btn-save');
+  if(btn) btn.disabled = true;
+  try{
+    const res = await readApiJson(url, {method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
     chapters = res.chapters || [];
     activeId = res.chapter?.id || activeId;
     document.getElementById('btn-del').style.display = 'inline-block';
-    document.getElementById('save-status').textContent = `Saved (${res.chapter?.updated_at || 'now'})`;
+    setSaveStatus(`Saved (${res.chapter?.updated_at || 'now'})`, false);
     renderBinder();
+  }catch(err){
+    setSaveStatus('Save blocked: ' + err.message + ' — draft retained locally.', true);
+  }finally{
+    saving = false;
+    if(btn) btn.disabled = false;
   }
 }
 
 async function deleteCurrent(){
-  if(!activeId) return;
-  const res = await (await fetch(`/api/chapters/${encodeURIComponent(activeId)}`, {method:'DELETE'})).json();
-  if(res.ok){
+  if(!activeId || saving) return;
+  saving = true;
+  try{
+    const res = await readApiJson(`/api/chapters/${encodeURIComponent(activeId)}`, {method:'DELETE'});
     chapters = res.chapters || [];
     activeId = null;
     if(chapters.length) selectChapter(chapters[0].id); else newChapterDraft();
+  }catch(err){
+    setSaveStatus('Delete blocked: ' + err.message, true);
+  }finally{
+    saving = false;
   }
 }
 
 async function exportBook(fmt){
-  const res = await (await fetch('/api/export', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({format: fmt})})).json();
-  if(res.ok){
-    document.getElementById('export-status').textContent = `✓ Exported ${res.chapter_count} chapter(s) (${res.bytes} bytes) → ${res.path}`;
+  try{
+    const res = await readApiJson('/api/export', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({format: fmt})});
+    const st = document.getElementById('export-status');
+    st.style.color = 'var(--ok)';
+    st.textContent = `✓ Exported ${res.chapter_count} chapter(s) (${res.bytes} bytes) → ${res.path}`;
+  }catch(err){
+    const st = document.getElementById('export-status');
+    st.style.color = 'var(--danger)';
+    st.textContent = `Export blocked: ${err.message}`;
   }
 }
 
