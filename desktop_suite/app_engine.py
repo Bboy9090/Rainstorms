@@ -1,7 +1,11 @@
 """Bobby's Story Bench (Rainstorms) — 3-Pane Illustrated Book & Manuscript Studio."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import re
+from html import escape
 import os
 import tempfile
 import uuid
@@ -211,6 +215,43 @@ def save_stories(items: list[dict[str, Any]]) -> None:
         lock.unlink(missing_ok=True)
 
 
+def safe_html_image(value: str) -> str:
+    """Permit inline raster data only; never interpret stored text as markup."""
+    match = re.fullmatch(
+        r"data:image/(?:png|jpeg|jpg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,([A-Za-z0-9+/]+={0,2})",
+        value,
+        flags=re.IGNORECASE,
+    )
+    if not match or len(value) > MAX_MEDIA_LEN:
+        raise RecordError("HTML export requires a supported inline raster illustration; original record preserved")
+    try:
+        if not base64.b64decode(match.group(1), validate=True):
+            raise ValueError("Empty illustration")
+    except (ValueError, binascii.Error) as exc:
+        raise RecordError("Invalid illustration encoding; original record preserved") from exc
+    return escape(value, quote=True)
+
+
+def write_unique_export(directory: Path, stamp: str, extension: str, content: str) -> tuple[Path, int]:
+    """Exclusive file creation prevents overwriting previous export versions."""
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = content.encode("utf-8")
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=directory, prefix=f"manuscript_{stamp}_", suffix=f".{extension}", delete=False
+        ) as out:
+            path = Path(out.name)
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        return path, len(payload)
+    except BaseException:
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def create_app(port: int, bundle_root: Path, meta: dict[str, Any]) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
@@ -324,59 +365,60 @@ def create_app(port: int, bundle_root: Path, meta: dict[str, Any]) -> Flask:
         if not request.is_json:
             return jsonify({"ok": False, "error": "JSON required"}), 415
         b = request.get_json(silent=True)
-        if b is None:
-            b = {}
         if not isinstance(b, dict):
             return jsonify({"ok": False, "error": "Expected JSON object"}), 400
-        fmt = str(b.get("format") or "md").lower()
-        if fmt not in ("md", "html", "json"):
-            return jsonify({"ok": False, "error": f"Unsupported export format: {fmt}"}), 400
+        fmt = b.get("format", "md")
+        if not isinstance(fmt, str) or fmt.lower() not in ("md", "html", "json"):
+            return jsonify({"ok": False, "error": "Unsupported export format"}), 400
+        fmt = fmt.lower()
         try:
             items = load_stories()
         except (RecordError, OSError) as exc:
             return jsonify({"ok": False, "error": str(exc)}), 503
-        export_dir = platform_exclusive.local_data_dir("bobbys-story-bench") / "exports"
-        export_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        if fmt == "json":
-            out_path = export_dir / f"manuscript_{stamp}.json"
-            out_path.write_text(
-                json.dumps({"exported_at": datetime.now().isoformat(), "chapters": items}, indent=2),
-                encoding="utf-8",
-            )
-        elif fmt == "html":
-            out_path = export_dir / f"manuscript_{stamp}.html"
-            sections = []
-            for c in items:
-                img_html = (
-                    f'<img src="{c["illustration_data_url"]}" style="max-width:100%;border-radius:10px;margin:12px 0;" />'
-                    if c.get("illustration_data_url")
-                    else ""
+        try:
+            if fmt == "json":
+                content = json.dumps(
+                    {"exported_at": datetime.now().isoformat(), "chapters": items},
+                    indent=2, ensure_ascii=False, allow_nan=False,
                 )
-                prose_html = (
-                    "<p>"
-                    + "</p><p>".join(ln for ln in (c.get("prose") or "").splitlines() if ln.strip())
-                    + "</p>"
+            elif fmt == "html":
+                sections = []
+                for c in items:
+                    image = c.get("illustration_data_url")
+                    img_html = (
+                        f'<img src="{safe_html_image(image)}" style="max-width:100%;border-radius:10px;margin:12px 0;" alt="Chapter illustration" />'
+                        if image else ""
+                    )
+                    prose_html = (
+                        "<p>"
+                        + "</p><p>".join(escape(ln) for ln in (c.get("prose") or "").splitlines() if ln.strip())
+                        + "</p>"
+                    )
+                    sections.append(
+                        f"<section><h2>{escape(c.get('book',''))} — {escape(c.get('chapter',''))}</h2>"
+                        f"<blockquote>{escape(c.get('art_prompt',''))}</blockquote>{img_html}{prose_html}</section>"
+                    )
+                content = (
+                    "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Compiled Manuscript</title>"
+                    "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
+                    "<style>body{font-family:Georgia,serif;max-width:740px;margin:40px auto;line-height:1.7;"
+                    "color:#111;padding:0 20px;}blockquote{color:#555;border-left:3px solid #D6B879;padding-left:12px;}"
+                    "</style></head><body>" + "\n<hr>\n".join(sections) + "</body></html>"
                 )
-                sections.append(
-                    f"<section><h2>{c.get('book','')} — {c.get('chapter','')}</h2>"
-                    f"<blockquote>{c.get('art_prompt','')}</blockquote>{img_html}{prose_html}</section>"
+            else:
+                content = "\n\n---\n\n".join(
+                    f"# {c.get('book','')} — {c.get('chapter','')}\n\n> **Art Direction:** {c.get('art_prompt','')}\n\n{c.get('prose','')}"
+                    for c in items
                 )
-            html = (
-                "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Compiled Manuscript</title>"
-                "<style>body{font-family:Georgia,serif;max-width:740px;margin:40px auto;line-height:1.7;"
-                "color:#111;padding:0 20px;}blockquote{color:#555;border-left:3px solid #D6B879;padding-left:12px;}"
-                "</style></head><body>" + "\n<hr>\n".join(sections) + "</body></html>"
-            )
-            out_path.write_text(html, encoding="utf-8")
-        else:
-            out_path = export_dir / f"manuscript_{stamp}.md"
-            md = "\n\n---\n\n".join(
-                f"# {c.get('book','')} — {c.get('chapter','')}\n\n> **Art Direction:** {c.get('art_prompt','')}\n\n{c.get('prose','')}"
-                for c in items
-            )
-            out_path.write_text(md, encoding="utf-8")
-        return jsonify({"ok": True, "path": str(out_path), "bytes": out_path.stat().st_size, "chapter_count": len(items)})
+        except (RecordError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        try:
+            export_dir = platform_exclusive.local_data_dir("bobbys-story-bench") / "exports"
+            out_path, written = write_unique_export(export_dir, stamp, fmt, content)
+        except OSError as exc:
+            return jsonify({"ok": False, "error": f"Export failed: {exc}"}), 503
+        return jsonify({"ok": True, "path": str(out_path), "bytes": written, "chapter_count": len(items)})
 
     return app
 

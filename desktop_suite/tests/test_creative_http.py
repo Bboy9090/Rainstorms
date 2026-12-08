@@ -66,6 +66,79 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(res_del.json["deleted"], chap_id)
         self.assertEqual(res_del.json["chapters"], [])
 
+    def test_repeated_exports_never_overwrite_previous_manuscript(self):
+        from datetime import datetime
+        fixed = datetime(2026, 12, 7, 12, 0, 0)
+        chap = self.client.post(URL, json=BODY, base_url=BASE).json["chapter"]
+        with patch.object(engine, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = fixed
+            first = self.client.post("/api/export", json={"format": "md"}, base_url=BASE)
+            self.assertEqual(first.status_code, 200)
+            original = pathlib.Path(first.json["path"])
+            before = original.read_bytes()
+            updated = self.client.put(f'{URL}/{chap["id"]}', json={"prose": "Second version"}, base_url=BASE)
+            self.assertEqual(updated.status_code, 200)
+            second = self.client.post("/api/export", json={"format": "md"}, base_url=BASE)
+            self.assertEqual(second.status_code, 200)
+        later = pathlib.Path(second.json["path"])
+        self.assertNotEqual(original, later)
+        self.assertEqual(original.read_bytes(), before)
+        self.assertIn(b"Second version", later.read_bytes())
+
+    def test_html_export_escapes_author_text_without_changing_records(self):
+        body = dict(BODY, book="<b>Book</b>", chapter="A & B",
+                    art_prompt="<i>Art</i>", prose="<script>example</script>")
+        self.assertEqual(self.client.post(URL, json=body, base_url=BASE).status_code, 200)
+        res = self.client.post("/api/export", json={"format": "html"}, base_url=BASE)
+        self.assertEqual(res.status_code, 200)
+        html = pathlib.Path(res.json["path"]).read_text()
+        self.assertIn("&lt;script&gt;example&lt;/script&gt;", html)
+        self.assertIn("&lt;b&gt;Book&lt;/b&gt;", html)
+        self.assertIn("A &amp; B", html)
+        self.assertIn("&lt;i&gt;Art&lt;/i&gt;", html)
+        self.assertNotIn("<script>example</script>", html)
+        self.assertEqual(self.client.get(URL, base_url=BASE).json["chapters"][0]["prose"], body["prose"])
+
+    def test_unsupported_html_illustration_fails_without_losing_original(self):
+        body = dict(BODY, illustration_data_url='data:image/png;base64,broken" onerror="test')
+        self.assertEqual(self.client.post(URL, json=body, base_url=BASE).status_code, 200)
+        before = self.path.read_bytes()
+        res = self.client.post("/api/export", json={"format": "html"}, base_url=BASE)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json["ok"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(list((self.temp_dir / "exports").glob("*.html")))
+
+    def test_valid_inline_png_exports_and_retains_source(self):
+        # A complete 1x1 PNG, test fixture only.
+        image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII="
+        self.assertEqual(self.client.post(URL, json=dict(BODY, illustration_data_url=image), base_url=BASE).status_code, 200)
+        before = self.path.read_bytes()
+        res = self.client.post("/api/export", json={"format": "html"}, base_url=BASE)
+        self.assertEqual(res.status_code, 200)
+        html = pathlib.Path(res.json["path"]).read_text()
+        self.assertIn(f'<img src="{image}"', html)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_export_sync_failure_preserves_prior_export_and_reports_failure(self):
+        self.assertEqual(self.client.post(URL, json=BODY, base_url=BASE).status_code, 200)
+        first = self.client.post("/api/export", json={"format": "json"}, base_url=BASE)
+        self.assertEqual(first.status_code, 200)
+        path = pathlib.Path(first.json["path"])
+        before = path.read_bytes()
+        with patch.object(engine.os, "fsync", side_effect=OSError("injected export sync failure")):
+            res = self.client.post("/api/export", json={"format": "json"}, base_url=BASE)
+        self.assertEqual(res.status_code, 503)
+        self.assertFalse(res.json["ok"])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_malformed_export_json_cannot_create_file(self):
+        res = self.client.post("/api/export", data="{", content_type="application/json", base_url=BASE)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json["ok"])
+        self.assertFalse(list((self.temp_dir / "exports").glob("*")))
+
     def test_corrupt_store_blocks_all_endpoints_and_preserves_file(self):
         self.path.write_bytes(b"broken-json")
         self.assertEqual(self.client.get(URL, base_url=BASE).status_code, 503)

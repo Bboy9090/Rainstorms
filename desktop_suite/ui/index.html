@@ -230,7 +230,14 @@ function renderIllustration(url){
   currentIllustration = url || '';
   const box = document.getElementById('illus-preview');
   if(currentIllustration){
-    box.innerHTML = `<img src="${currentIllustration}" alt="Chapter illustration">`;
+    if (!/^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/i.test(currentIllustration)) {
+      box.textContent = 'Illustration format unsupported for preview. Original illustration retained.';
+      return;
+    }
+    const image = document.createElement('img');
+    image.alt = 'Chapter illustration';
+    image.src = currentIllustration;
+    box.replaceChildren(image);
   } else {
     box.textContent = 'No chapter illustration attached yet.';
   }
@@ -255,12 +262,31 @@ function setSaveStatus(msg, isError){
 
 function renderBinder(){
   document.getElementById('chap-count').textContent = chapters.length;
-  document.getElementById('r-list').innerHTML = chapters.map(c => `
-    <div class="chap-item ${c.id === activeId ? 'active' : ''}" onclick="selectChapter('${escapeHtml(c.id)}')">
-      <div class="c-title">${escapeHtml(c.chapter)}</div>
-      <div class="c-meta"><span>${escapeHtml(c.book)}</span><span>${wordCount(c.prose)}w</span></div>
-    </div>
-  `).join('') || '<div style="font-size:12px;color:var(--muted);padding:8px;">No chapters saved yet. Click + New or write in the editor and click Save Chapter.</div>';
+  const list = document.getElementById('r-list');
+  list.replaceChildren();
+  for (const c of chapters) {
+    const item = document.createElement('div');
+    item.className = 'chap-item' + (c.id === activeId ? ' active' : '');
+    item.addEventListener('click', () => selectChapter(c.id));
+    const title = document.createElement('div');
+    title.className = 'c-title';
+    title.textContent = c.chapter;
+    const meta = document.createElement('div');
+    meta.className = 'c-meta';
+    const book = document.createElement('span');
+    book.textContent = c.book;
+    const count = document.createElement('span');
+    count.textContent = wordCount(c.prose) + 'w';
+    meta.append(book, count);
+    item.append(title, meta);
+    list.append(item);
+  }
+  if (!chapters.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size:12px;color:var(--muted);padding:8px;';
+    empty.textContent = 'No chapters saved yet. Click + New or write in the editor and click Save Chapter.';
+    list.append(empty);
+  }
 
   document.getElementById('r-md').textContent = chapters.length
     ? chapters.map(c => `# ${c.book} — ${c.chapter}\n> Art Direction: ${c.art_prompt || 'None'}\n\n${c.prose}\n`).join('\n---\n\n')
