@@ -7,7 +7,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Platform,
-  Share,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -19,10 +18,10 @@ import {
   ExportFormat,
   manuscriptTitle,
   safeFileName,
-  toMarkdown,
 } from "../src/studio/exporters";
 import { SAMPLE_MANUSCRIPT } from "../src/studio/sampleManuscript";
 import { loadManuscript, saveManuscript } from "../src/studio/storage";
+import { shareExport } from "../src/studio/nativeShare";
 
 type SaveState = "loading" | "saved" | "saving" | "error";
 
@@ -101,14 +100,17 @@ export default function StudioScreen() {
       if (Platform.OS === "web") {
         downloadOnWeb(spec.build(text), spec.mime, fileName);
         setNotice(`Downloaded ${fileName}`);
-      } else if (format === "md") {
-        await Share.share({
-          title: fileName,
-          message: new TextDecoder().decode(toMarkdown(text)),
-        });
       } else {
+        const outcome = await shareExport(
+          spec.build(text),
+          fileName,
+          spec.mime,
+          format,
+        );
         setNotice(
-          `${spec.label} export downloads from the web app. Use .md to share from this device.`,
+          outcome === "shared"
+            ? `Shared ${fileName}`
+            : "Sharing is not available on this device.",
         );
       }
     } catch {
